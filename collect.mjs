@@ -126,7 +126,7 @@ export const ofsted = text => {
   for (const r of rows.slice(hi + 1)) {
     const g = n => { const v = (r[at(n)] ?? '').trim(); return /^(null|not applicable|does not apply|not judged|)$/i.test(v) ? '' : v; };
     if (!g('URN')) continue;
-    const o = { name: g('School name'), pc: g('Postcode'), phase: g('Ofsted phase'), type: g('Type of education'), sixth: /^has a/i.test(g('Sixth form')) ? 'yes' : /does not have/i.test(g('Sixth form')) ? 'no' : '', low: +g('Statutory lowest age') || 0, high: +g('Statutory highest age') || 0, pupils: +g('Total number of pupils') || 0, trust: g('Multi-academy trust name'), faith: /^(none|unknown|)$/i.test(g('Designated religious character')) ? '' : g('Designated religious character'), region: g('Region'), la: g('Local authority'), link: g('Web Link').replace(/^http:/, 'https:') };
+    const o = { name: g('School name'), pc: g('Postcode'), phase: g('Ofsted phase'), type: g('Type of education'), sixth: /^has a/i.test(g('Sixth form')) ? 'yes' : /does not have/i.test(g('Sixth form')) ? 'no' : '', low: +g('Statutory lowest age') || 0, high: +g('Statutory highest age') || 0, pupils: +g('Total number of pupils') || 0, trust: g('Multi-academy trust name'), faith: /^(none|unknown|)$/i.test(g('Designated religious character')) ? '' : g('Designated religious character'), region: g('Region'), la: g('Local authority'), link: `https://reports.ofsted.gov.uk/provider/ELS/${g('URN')}` }; // the file's own links go to an old address that browsers block
     let grades = AREAS.map(a => [a, g(a)]).filter(x => x[1]);
     if (grades.length) Object.assign(o, { grades, kind: 'card', date: iso(g('Inspection start date')) });
     else {
@@ -234,6 +234,11 @@ const pages = async list => {
   await writeFile(file, JSON.stringify(seen)); console.log(`Advert pages read: ${Object.keys(seen).length} of ${list.length}`);
   return seen;
 };
+// Note when each job first appeared here, so the page can show what's new since someone's last visit.
+export const stamp = (jobs, before, now) => {
+  const old = new Map(before.map(j => [j.id, j]));
+  for (const j of jobs) j.added = old.has(j.id) ? old.get(j.id).added || j.posted : before.length ? now : j.posted;
+};
 export const run = async (out = path.join(HERE, 'site')) => {
   const [raw, ins] = [await feed(), await inspections()], schools = ofsted(ins.text), now = new Date();
   const list = raw.filter(v => wanted(v) && /^https:\/\/teaching-vacancies\.service\.gov\.uk\//.test(v.url) && new Date(v.validThrough) > now);
@@ -241,6 +246,8 @@ export const run = async (out = path.join(HERE, 'site')) => {
   const outs = JSON.parse(await readFile(path.join(HERE, 'site', 'outcodes.json'), 'utf8')), at = await locate(jobs.map(j => j.pc)); const used = {};
   for (const j of jobs) { const c = at[j.pc], o = outs[j.pc.split(' ')[0]]; if (c) [j.lat, j.lng] = c; else if (o) { [j.lng, j.lat] = o; j.rough = true; } const s = schools.get(j.urn); if (s) { const { name, pc, ...r } = s; used[j.urn] = r; } }
   if (!jobs.length) throw Error('No jobs found, so the old list was kept');
+  let before = []; try { before = JSON.parse(await readFile(path.join(out, 'jobs.json'), 'utf8')).jobs; } catch { }
+  stamp(jobs, before, now.toISOString());
   await mkdir(out, { recursive: true });
   const line = a => '[\n' + a.map(x => JSON.stringify(x)).join(',\n') + '\n]';
   await writeFile(path.join(out, 'jobs.json'), `{"checked":${JSON.stringify(now.toISOString())},"ofsted":${JSON.stringify(ins.asAt)},"total":${raw.length},\n"schools":${JSON.stringify(used)},\n"jobs":${line(jobs)}}\n`);
