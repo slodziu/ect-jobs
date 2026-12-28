@@ -131,19 +131,23 @@ let toastT;const toast=(m,b,f)=>{clearTimeout(toastT);$('toast').replaceChildren
 // ---------- saved in this browser ----------
 const now=new Date(),SEPT=`${now.getMonth()>=8?now.getFullYear()+1:now.getFullYear()}-09`;
 const F0={subject:'',from:'',within:'',start:'',ect:'notno',phase:'secondary',sixth:'',closing:'',hours:'',sci:true,weak:false,temp:false,visa:false};
-let my={f:{...F0},saved:{},sort:'new',seen:''},canSave=true;
+let my={f:{...F0},saved:{},sort:'new',visit:null},canSave=true,mine=null; // mine: this person's own filters, kept safe while they look at a shared search
 const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v&&typeof v==='object')my={...my,...v,f:{...F0,...v.f},saved:v.saved||{}}}catch{canSave=false}};
-const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(my))}catch{canSave=false}};
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify({...my,f:mine||my.f}))}catch{canSave=false}};
 load();addEventListener('storage',e=>{if(e.key===KEY){const f=my.f;load();my.f=f;if(view!=='add')render()}});
-const lastVisit=my.seen;
+// A new visit starts after four hours away, so reloading the page doesn't clear the New labels.
+// Times are when the job list was collected, to match each job's own "added" time.
+let lastVisit='';
+const visit=checked=>{const v=my.visit||{},t=Date.now();const since=v.at&&t-v.at>4*36e5?v.list:v.since;my.visit={since:str(since),list:checked,at:t};lastVisit=my.visit.since;keep()};
+const isNew=j=>!!lastVisit&&str(j.added)>lastVisit;
 // ---------- data ----------
-let data=null,jobs=[],byId={},towns=[],outs={},START=null,view='list',sel=null,limit=40,draft=null,back='list',map=null,results=[],failed=false;
+let data=null,jobs=[],byId={},towns=[],outs={},START=null,view='list',sel=null,limit=40,draft=null,back='list',onlyNew=false,map=null,results=[],failed=false;
 const sch=j=>data?.schools?.[j.urn];
-const place=t=>{t=str(t).trim();if(!t)return null;const c=t.toUpperCase().replace(/\s/g,''),m=/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})?$/.exec(c);if(m){const o=outs[m[1]];if(o)return{lng:o[0],lat:o[1]};if(!m[2]){const k=outs[c.replace(/\d[A-Z]{0,2}$/,'')];if(k)return{lng:k[0],lat:k[1]}}}
-const n=t.toLowerCase(),x=towns.find(a=>a[0].toLowerCase()===n);return x?{lng:x[1],lat:x[2]}:null};
+const place=t=>{t=str(t).trim();if(!t)return null;const c=t.toUpperCase().replace(/\s/g,''),m=/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})?$/.exec(c);if(m){const o=outs[m[1]];if(o)return{lng:o[0],lat:o[1],name:m[1]};if(!m[2]){const s=c.replace(/\d[A-Z]{0,2}$/,''),k=outs[s];if(k)return{lng:k[0],lat:k[1],name:s}}}
+const n=t.toLowerCase(),x=towns.find(a=>a[0].toLowerCase()===n);return x?{lng:x[1],lat:x[2],name:x[0]}:null};
 const low=s=>s&&(s.concern||s.grades?.some(g=>LOW.includes(g[1])));
 const SCI=['Biology','Chemistry','Physics'];
-const search=()=>{const f=my.f;const a=jobs.filter(j=>{if(shut(j))return false;
+const search=()=>{const f=my.f;const a=jobs.filter(j=>{if(shut(j)||onlyNew&&!isNew(j))return false;
 if(f.subject&&!(j.subjects.includes(f.subject)||SCI.includes(f.subject)&&f.sci&&j.subjects.includes('Science')))return false;
 if(f.phase&&j.phase!==f.phase)return false;if(f.ect==='notno'&&j.ect==='no'||f.ect==='yes'&&j.ect!=='yes')return false;
 if(f.start==='sept'&&j.start!==SEPT||f.start==='maybe'&&j.start&&j.start!==SEPT)return false;
@@ -152,25 +156,26 @@ if(f.closing){const n=left(j);if(n==null||(f.closing==='7'?n>7:n<=7))return fals
 j.far=START&&j.lat!=null?dist(START,j):null;if(START&&f.within&&(j.far==null||j.far>+f.within))return false;return true});
 const k={new:(p,q)=>q.posted.localeCompare(p.posted),closes:(p,q)=>(day(p.closes)||9e15)-(day(q.closes)||9e15),near:(p,q)=>(p.far??1e9)-(q.far??1e9)},s=my.sort==='near'&&!START?'new':my.sort;return a.sort(k[s]||k.new)};
 // ---------- views ----------
-const go=(v,id=null)=>{if(v==='map'){$('app').dataset.v='map';$('app').classList.remove('scrolled');nav();map?.resize();return}if(['list','saved'].includes(v)&&id==null)back=v;view=v;sel=id;$('app').dataset.v='list';$('app').classList.remove('scrolled');render();$('panel').scrollTop=v==='list'&&id==null?listTop:0;pick()};
+const go=(v,id=null)=>{if(location.hash.startsWith('#job=')&&v!=='map'&&id==null)unhash();if(v==='map'){$('app').dataset.v='map';$('app').classList.remove('scrolled');nav();map?.resize();return}if(['list','saved'].includes(v)&&id==null)back=v;view=v;sel=id;$('app').dataset.v='list';$('app').classList.remove('scrolled');render();$('panel').scrollTop=v==='list'&&id==null?listTop:0;pick()};
 let listTop=0;
 const nav=()=>{const m=$('app').dataset.v==='map';for(const b of document.querySelectorAll('[data-go]')){b.setAttribute('aria-current',String(b.dataset.go===(m?'map':view==='job'||view==='add'?back:view)));if(b.dataset.go==='saved'){const n=Object.keys(my.saved).length;b.textContent=n?`Saved ${n}`:'Saved'}}};
 const tabs=()=>h('div',{class:'tabs'},['list','saved'].map(v=>h('button',{class:'btn','data-go':v,onclick:()=>go(v)},v==='list'?'Jobs':'Saved')));
 const render=()=>{$('panel').replaceChildren(...({list,saved,job:detail,add:form}[view]()).filter(x=>x!=null&&x!==false));nav()};
 const ECT={yes:'ECTs welcome',no:'Not for ECTs',mentions:'Mentions ECTs'};
 const item=(j,id,st)=>h('li',{},h('button',{class:'item',onclick:()=>{listTop=view==='list'?$('panel').scrollTop:listTop;go('job',id)}},j.far!=null&&h('span',{class:'far'},`${j.far.toFixed(j.far<10?1:0)} mi`),h('b',{},j.title||'Untitled job'),h('span',{},[j.school,j.town&&!str(j.school).includes(j.town)?j.town:''].filter(Boolean).join(', ')),
-h('span',{class:'tags'},st&&h('span',{},ST[st]||ST.saved),!st&&my.saved[id]&&h('span',{class:'y'},'Saved'),!st&&lastVisit&&j.posted>lastVisit&&h('span',{class:'n'},'New'),ECT[j.ect]&&h('span',{class:j.ect==='yes'?'y':j.ect==='no'?'n':''},ECT[j.ect]),j.start&&h('span',{},startText(j.start)),j.temp&&h('span',{},'Temporary'),closing(j)&&h('span',{class:left(j)<=7?'n':''},closing(j)))));
+h('span',{class:'tags'},st&&h('span',{},ST[st]||ST.saved),!st&&my.saved[id]&&h('span',{class:'y'},'Saved'),!st&&isNew(j)&&h('span',{class:'n'},'New'),ECT[j.ect]&&h('span',{class:j.ect==='yes'?'y':j.ect==='no'?'n':''},ECT[j.ect]),j.start&&h('span',{},startText(j.start)),j.temp&&h('span',{},'Temporary'),closing(j)&&h('span',{class:left(j)<=7?'n':''},closing(j)))));
 const others=()=>h('div',{class:'note'},h('p',{},'Schools choose where to advertise, and some only use other sites. Search those too, then paste in any advert you like.'),h('div',{class:'row'},h('a',{class:'btn',href:'https://www.tes.com/jobs/',target:'_blank',rel:'noopener'},'Open Tes'),h('a',{class:'btn',href:'https://www.eteach.com/jobs',target:'_blank',rel:'noopener'},'Open Eteach'),h('button',{class:'btn',onclick:()=>{draft={};go('add')}},'Paste an advert')));
 const credit=()=>h('p',{class:'hint'},'Jobs from ',h('a',{href:'https://teaching-vacancies.service.gov.uk/',target:'_blank',rel:'noopener'},'Teaching Vacancies'),' and school details from Ofsted',data?.ofsted?` (to ${data.ofsted})`:'',', under the Open Government Licence. Town positions from GeoNames. This is an independent tool, not a government service. Subject, start date and ECT labels are worked out from the advert, so always check it.');
 function list(){if(!data)return[tabs(),h('p',{class:'soft'},failed?'The jobs couldn’t load. Check your connection and reopen the page.':'Loading jobs…')];
 const d=new Date(data.checked),old=(Date.now()-d)/864e5;
 const s=h('select',{id:'sort','aria-label':'Sort jobs',onchange:e=>{my.sort=e.target.value;keep();update()}},[['new','Newest'],['closes','Closing soonest'],...(START?[['near','Nearest']]:[])].map(([v,l])=>h('option',{value:v},l)));s.value=my.sort==='near'&&!START?'new':my.sort;
-const fresh=lastVisit?results.filter(j=>j.posted>lastVisit).length:0;
-return[tabs(),data.sample&&h('div',{class:'note'},'These are made-up jobs for testing.'),h('div',{class:'sum'},h('b',{},`${results.length.toLocaleString('en-GB')} job${results.length===1?'':'s'}`,fresh?`, ${fresh} new`:''),s),
+const fresh=results.filter(isNew).length;
+return[tabs(),mine&&h('div',{class:'note'},h('p',{},`Someone shared this search with you: ${describe()}.`),h('button',{class:'btn',onclick:ownSearch},'Back to my own search')),data.sample&&h('div',{class:'note'},'These are made-up jobs for testing.'),h('div',{class:'sum'},h('b',{},`${results.length.toLocaleString('en-GB')} ${onlyNew?'new ':''}job${results.length===1?'':'s'}`),s),
 h('p',{class:old>3?'warn':'soft'},`Last checked ${nice(d,{weekday:'long',day:'numeric',month:'long'})}.`,old>3?' Newer jobs may be missing.':''),
+h('div',{class:'row',style:'margin:10px 0 14px'},(fresh>0||onlyNew)&&h('button',{class:'btn','aria-pressed':String(onlyNew),onclick:()=>{onlyNew=!onlyNew;update()}},onlyNew?'Show all jobs':`${fresh} new since your last visit`),h('button',{class:'btn',onclick:shareSearch},'Share this search')),
 results.length?h('ul',{},results.slice(0,limit).map(j=>item(j,j.id))):none(),
 results.length>limit&&h('button',{class:'btn',style:'width:100%;margin:8px 0',onclick:()=>{const t=$('panel').scrollTop;limit+=40;render();$('panel').scrollTop=t}},'Show more jobs'),others(),credit()]}
-const none=()=>{const f=my.f,o=[];const add=(l,c)=>{const was={...my.f};Object.assign(my.f,c);const n=search().length;my.f=was;if(n)o.push(h('button',{class:'btn',onclick:()=>{Object.assign(my.f,c);show();update()}},`${l} (${n})`))};
+const none=()=>{if(onlyNew)return h('p',{style:'padding:12px 0'},'No new jobs match this search.');const f=my.f,o=[];const add=(l,c)=>{const was={...my.f};Object.assign(my.f,c);const n=search().length;my.f=was;if(n)o.push(h('button',{class:'btn',onclick:()=>{Object.assign(my.f,c);show();update()}},`${l} (${n})`))};
 if(START&&f.within)add('Any distance',{within:''});if(f.start)add('Any start date',{start:''});if(f.ect==='yes')add('Include adverts that don’t mention ECTs',{ect:'notno'});if(f.sixth)add('With or without a sixth form',{sixth:''});if(f.weak)add('Any Ofsted grade',{weak:false});if(f.visa)add('With or without visa sponsorship',{visa:false});if(f.subject)add('Any subject',{subject:''});
 search();return h('div',{style:'padding:12px 0'},h('p',{},'No jobs match right now. Most September jobs are advertised from January to May, so check back.'),o.length?h('p',{class:'soft'},'You could try:'):null,h('div',{class:'row'},o))};
 function saved(){const a=Object.entries(my.saved).map(([id,s])=>({id,s,j:byId[id]||s.job||{}})).sort((p,q)=>(p.s.status==='gone')-(q.s.status==='gone')||(day(p.j.closes)||9e15)-(day(q.j.closes)||9e15));for(const x of a)x.j={...x.j,far:START&&x.j.lat!=null?dist(START,x.j):null};
@@ -180,19 +185,50 @@ h('div',{class:'note'},h('p',{},'Your list is private and kept only in this brow
 h('label',{for:'restore'},'Restore a backup'),h('textarea',{id:'restore',placeholder:'Paste the backup text here'}),h('button',{class:'btn',style:'margin-top:8px',onclick:()=>{let v;try{v=JSON.parse($('restore').value)}catch{}if(v?.ectJobSearch!==1||!v.saved||typeof v.saved!=='object'){toast('That isn’t a backup from this page');return}let n=0;for(const[i,s]of Object.entries(v.saved))if(!my.saved[i]&&s&&typeof s==='object'&&/^[\w-]{1,200}$/.test(i)){my.saved[i]={status:ST[s.status]?s.status:'saved',notes:str(s.notes),added:str(s.added),job:clean(s.job)};n++}keep();render();toast(`${n} job${n===1?'':'s'} restored`)}},'Restore'))]}
 const clean=j=>{j=j&&typeof j==='object'?j:{};const o={};for(const k of['url','title','school','urn','pc','town','posted','closes','pay','ect','ectQuote','start','about','contract','stages','visa'])o[k]=str(j[k]);o.subjects=Array.isArray(j.subjects)?j.subjects.map(str):[];for(const k of['lat','lng'])if(Number.isFinite(j[k]))o[k]=j[k];for(const k of['own','temp','part','alevel'])if(j[k])o[k]=true;return o};
 const setSaved=(id,v)=>{const s=my.saved[id];if(v)my.saved[id]={...(s||{status:'saved',notes:'',added:new Date().toISOString(),job:clean(byId[id])}),...v};else delete my.saved[id];keep();render();pins()};
-function detail(){const s=my.saved[sel],j=byId[sel]||s?.job;const b=h('button',{class:'btn',onclick:()=>{const t=listTop;go(back);if(back==='list')$('panel').scrollTop=t}},back==='saved'?'Back to saved':'Back to jobs');if(!j)return[b,h('p',{style:'margin-top:14px'},'This job is no longer listed.')];
+function detail(){const s=my.saved[sel],j=byId[sel]||s?.job;const b=h('button',{class:'btn',onclick:()=>{const t=listTop;go(back);if(back==='list')$('panel').scrollTop=t}},back==='saved'?'Back to saved':'Back to jobs');if(!j)return[b,h('p',{style:'margin-top:14px'},'This job is no longer listed. It has probably closed.')];
 const o=sch(j),far=START&&j.lat!=null?dist(START,j):null,n=left(j),row=(k,v,...x)=>v||x.some(Boolean)?h('div',{},h('dt',{},k),h('dd',{},v||'',x.filter(Boolean).map(t=>h('small',{},t)))):null;
 const to=[j.school,j.pc].filter(Boolean).join(' '),route='https://www.google.com/maps/dir/?api=1&travelmode=transit'+(my.f.from&&START?'&origin='+encodeURIComponent(my.f.from+', UK'):'')+'&destination='+encodeURIComponent(to);
 const st=s&&h('select',{id:'st',onchange:e=>setSaved(sel,{status:e.target.value})},Object.entries(ST).map(([v,l])=>h('option',{value:v},l)));if(st)st.value=ST[s.status]?s.status:'saved';
 const id=sel;
 return[b,h('h2',{},j.title||'Untitled job'),h('p',{},[j.school,j.town].filter(Boolean).join(', ')),
 h('div',{class:'big'},h('div',{},h('b',{},far!=null?`${far.toFixed(1)} mi`:'?'),h('span',{},far!=null?(j.rough?'roughly, straight line':'straight line'):START?'not on map':'set a start point')),h('div',{},h('b',{},j.ect==='yes'?'Yes':j.ect==='no'?'No':'Ask'),h('span',{},j.ect==='yes'?'ECTs welcome':j.ect==='no'?'not for ECTs':'ECTs not clear')),h('div',{},h('b',{class:n!=null&&n<=7?'warn':''},j.closes&&day(j.closes)?nice(day(j.closes)):'?'),h('span',{},n==null?'closing date':shut(j)?'closed':n===0?'closes today':`${n} day${n===1?'':'s'} left`))),
-h('div',{class:'row'},web(j.url)&&h('a',{class:'btn main',href:web(j.url),target:'_blank',rel:'noopener'},'Open advert'),!s&&h('button',{class:'btn',onclick:()=>{setSaved(id,{});toast('Saved')}},'Save'),to&&h('a',{class:'btn',href:route,target:'_blank',rel:'noopener'},'Check bus route'),j.lat!=null&&phone()&&h('button',{class:'btn',onclick:()=>go('map')},'Show on map')),
+h('div',{class:'row'},web(j.url)&&h('a',{class:'btn main',href:web(j.url),target:'_blank',rel:'noopener'},'Open advert'),!s&&h('button',{class:'btn',onclick:()=>{setSaved(id,{});toast('Saved')}},'Save'),to&&h('a',{class:'btn',href:route,target:'_blank',rel:'noopener'},'Check bus route'),j.lat!=null&&phone()&&h('button',{class:'btn',onclick:()=>go('map')},'Show on map'),byId[sel]&&h('button',{class:'btn',onclick:()=>shareJob(id,j)},'Share'),...calendarButtons(j,id)),
 s&&h('div',{class:'note'},h('label',{for:'st',style:'margin-top:0'},'Where you’re up to'),st,h('label',{for:'notes'},'Your notes'),h('textarea',{id:'notes',value:str(s.notes),oninput:e=>{my.saved[id].notes=e.target.value;keep()}}),h('div',{class:'row'},j.own&&h('button',{class:'btn',onclick:()=>{draft={...j,id};go('add')}},'Edit advert'),h('button',{class:'btn',onclick:()=>{const old=my.saved[id];if(j.own){delete my.saved[id];keep();go('saved');pins()}else setSaved(id,null);toast('Removed from your list','Undo',()=>{my.saved[id]=old;keep();render();pins()})}},'Remove'))),
 h('dl',{},row('Subject',j.subjects?.join(', '),j.guess&&'Worked out from the wording of the advert.',j.alevel&&'The advert mentions A level or post-16 teaching.'),row('Start',startText(j.start)||(j.own?'':'Not clear from the advert')),row('ECTs',j.ectQuote?`“${j.ectQuote}”`:'',!j.ectQuote&&!j.own&&'The advert text doesn’t mention early career teachers. Ask the school before you apply.'),row('Pay',j.pay),row('Hours',j.own?'':[j.part?'Part time':'Full time',j.temp?'temporary':''].filter(Boolean).join(', ')),row('Contract',j.contract),row('Key stages',j.stages),row('Visa',{yes:'The school can sponsor a visa',no:'No visa sponsorship'}[j.visa]),row('Posted',!j.own&&day(j.posted)?nice(day(j.posted),{day:'numeric',month:'long',year:'numeric'}):'')),
 o?h('div',{},h('h3',{},'The school'),h('dl',{},row('Sixth form',{yes:'Yes',no:'No'}[o.sixth]),row('Pupils',o.pupils?o.pupils.toLocaleString('en-GB'):'',o.low&&o.high&&`Ages ${o.low} to ${o.high}`),row('Type',o.type,o.trust,o.faith),
 row('Ofsted',o.grades?.map(g=>`${g[0]}: ${g[1]}`).join('\n')||'No grades published for this school',o.grades&&(o.kind==='card'?'New-style report card':'Older-style grades')+(day(o.date)?`, inspected ${nice(day(o.date),{month:'long',year:'numeric'})}.`:'.'),o.visit&&day(o.visit)&&`Checked again without new grades in ${nice(day(o.visit),{month:'long',year:'numeric'})}.`)),web(o.link)&&h('a',{class:'btn',href:web(o.link),target:'_blank',rel:'noopener'},'Read the Ofsted reports')):!j.own&&h('p',{class:'note'},'No Ofsted details. This can be an independent school, a college, or a trust advertising for several schools.'),
 j.about&&h('div',{},h('h3',{},j.own?'Advert text':'From the advert'),h('p',{style:'white-space:pre-line'},j.about))]}
+// ---------- sharing ----------
+// Links carry the job or the filters after a #, which browsers never send to the website.
+const page=()=>location.href.split('#')[0];
+const share=async(title,text,url)=>{if(navigator.share&&matchMedia('(pointer:coarse)').matches){try{await navigator.share({title,text,url});return}catch(e){if(e.name==='AbortError')return}}
+const all=`${text}\n${url}`,wa=()=>window.open('https://wa.me/?text='+encodeURIComponent(all),'_blank','noopener');try{await navigator.clipboard.writeText(all);toast('Link copied','Send on WhatsApp',wa)}catch{toast('Ready to share','Send on WhatsApp',wa)}};
+// Some titles already name the school.
+const named=j=>[j.title||'Teaching job',str(j.title).includes(j.school)?'':j.school].filter(Boolean).join(', ');
+const shareJob=(id,j)=>share(j.title,[named(j),closing(j)&&day(j.closes)?`closes ${nice(day(j.closes))}`:''].filter(Boolean).join(', '),`${page()}#job=${encodeURIComponent(id)}`);
+// Only the first half of a postcode is ever shared.
+const describe=()=>{const f=my.f,t=k=>$(k).selectedOptions[0]?.textContent.toLowerCase();return[`${f.subject||'teaching'} jobs`+(START?f.within?` within ${f.within} miles of ${START.name}`:` from ${START.name}`:''),...['start','ect','phase','sixth','closing','hours'].filter(k=>f[k]!==F0[k]).map(k=>k==='sixth'?(f[k]==='yes'?'has a sixth form':'no sixth form'):k==='phase'&&!f[k]?'any age':k==='closing'?'closing '+t(k):t(k)),f.weak&&'no low Ofsted grades',f.temp&&'no temporary jobs',f.visa&&'visa sponsorship'].filter(Boolean).join(', ')};
+const shareSearch=()=>{const p=new URLSearchParams();for(const k of Object.keys(F0)){const v=k==='from'?START?.name||'':my.f[k];if(v!==F0[k]&&!(k==='within'&&!START))p.set(k,v===true?'1':v===false?'0':v||'any')}
+const d=describe();share('ECT job search',d[0].toUpperCase()+d.slice(1),`${page()}#search&${p}`)};
+const unhash=()=>{if(location.hash)history.replaceState(null,'',page())};
+const ownSearch=()=>{my.f=mine;mine=null;unhash();show();update()};
+const openLink=()=>{const p=new URLSearchParams(location.hash.slice(1));if(p.get('job')){go('job',p.get('job'));return}if(!p.has('search'))return;
+const f={...F0};for(const k of Object.keys(F0)){let v=p.get(k);if(v==null)continue;if(v==='any')v='';if(typeof F0[k]==='boolean')f[k]=v==='1';else if(k==='from')f[k]=place(v)?.name||'';else if([...$(k).options].some(o=>o.value===v))f[k]=v}
+mine??=my.f;my.f=f;onlyNew=false;view='list';sel=null;back='list';$('app').dataset.v='list';show();update()};
+addEventListener('hashchange',()=>data&&openLink());
+// ---------- calendar ----------
+// An all-day entry on the last day to apply. A deadline of 12am means the end of the day before.
+const deadline=j=>{const s=str(j.closes);let d=day(s);if(!d)return null;if(s.length<=10)return{d,by:''};const[H,M]=d.toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'}).split(':').map(Number);const[y,m,n]=d.toLocaleDateString('en-CA',{timeZone:'Europe/London'}).split('-').map(Number);d=new Date(y,m-1,n);if(!H&&!M)return{d:new Date(y,m-1,n-1),by:'midnight'};return{d,by:H===23&&M===59?'midnight':`${H%12||12}${M?':'+String(M).padStart(2,'0'):''}${H<12?'am':'pm'}`}};
+const calendar=(j,id)=>{const x=deadline(j),ymd=d=>`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`,a=ymd(x.d),b=ymd(new Date(x.d.getFullYear(),x.d.getMonth(),x.d.getDate()+1)),title=`Apply${x.by?` by ${x.by}`:''}: ${named(j)}`,url=web(j.url);
+const google=()=>window.open('https://calendar.google.com/calendar/render?'+new URLSearchParams({action:'TEMPLATE',text:title,dates:`${a}/${b}`,details:url,location:[j.school,j.pc].filter(Boolean).join(', ')}),'_blank','noopener');
+const file=()=>{const e=s=>str(s).replace(/[\\;,]/g,'\\$&').replace(/\r?\n/g,'\\n'),fold=l=>{const o=[];let c='',n=0;for(const ch of l){const w=new TextEncoder().encode(ch).length;if(n+w>73){o.push(c);c=' ';n=1}c+=ch;n+=w}return o.concat(c).join('\r\n')};
+const t=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//ECT job search//EN','BEGIN:VEVENT',`UID:${id}@ect-job-search`,`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}`,`DTSTART;VALUE=DATE:${a}`,`DTEND;VALUE=DATE:${b}`,`SUMMARY:${e(title)}`,`LOCATION:${e([j.school,j.pc].filter(Boolean).join(', '))}`,`DESCRIPTION:${e(url)}`,...(url?[`URL:${url}`]:[]),'TRANSP:TRANSPARENT','BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${e(title)}`,'TRIGGER:-PT15H','END:VALARM','END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
+const u=URL.createObjectURL(new Blob([t],{type:'text/calendar;charset=utf-8'})),l=h('a',{href:u,download:'closing-date.ics'});document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)};return{google,file}};
+const calendarButtons=(j,id)=>{if(!deadline(j)||shut(j))return[];const c=calendar(j,id),ua=navigator.userAgent;
+// On iPhones only Safari can open calendar files.
+if(/Android/.test(ua)||/iPhone|iPad/.test(ua)&&(/CriOS|FxiOS|EdgiOS|GSA/.test(ua)||!/Safari/.test(ua)))return[h('button',{class:'btn',onclick:c.google},'Add to calendar')];if(/iPhone|iPad|Macintosh/.test(ua))return[h('button',{class:'btn',onclick:c.file},'Add to calendar')];
+const pick=h('div',{class:'row',hidden:true,style:'flex:1 1 100%'},h('button',{class:'btn',onclick:c.google},'Google Calendar'),h('button',{class:'btn',onclick:c.file},'Outlook or Apple'));
+return[h('button',{class:'btn','aria-expanded':'false',onclick:e=>{pick.hidden=!pick.hidden;e.currentTarget.setAttribute('aria-expanded',String(!pick.hidden))}},'Add to calendar'),pick]};
 // ---------- pasted adverts ----------
 const readDate=t=>{let y,m,d,x=/(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\.?,?\s*(20\d\d)?/i.exec(t),z=/(\d{1,2})[\/.](\d{1,2})[\/.](20\d\d|\d\d)\b/.exec(t);if(z){d=+z[1];m=+z[2]-1;y=+z[3];if(y<100)y+=2000}else if(x){d=+x[1];m=MONTH.findIndex(k=>k.toLowerCase().startsWith(x[2].toLowerCase()));y=x[3]?+x[3]:0}else return'';if(m<0||m>11||d<1||d>31)return'';if(!y){y=now.getFullYear();if(new Date(y,m,d)<today())y++}return`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`};
 const readAdvert=t=>{const o={},g=r=>r.exec(t),pc=g(/\b([A-Z]{1,2}\d[A-Z\d]?)\s?(\d[A-Z]{2})\b/);if(pc)o.pc=`${pc[1]} ${pc[2]}`;const s=g(/\b([A-Z][\w'’.&-]*(?:[ \t]+(?:[A-Z][\w'’.&-]*|of|the|and|&)){0,6}[ \t]+(?:School|Academy|College))\b/);if(s)o.school=s[1];
@@ -210,11 +246,12 @@ $('start').append(h('option',{value:''},'Any start date'),h('option',{value:'may
 const show=()=>{for(const i of IDS)$(i).value=my.f[i];for(const i of TICK)$(i).checked=!!my.f[i]};
 const count=()=>IDS.slice(3).concat(TICK).filter(k=>my.f[k]!==F0[k]).length;
 let boxed='';
+const adopt=()=>{if(mine){mine=null;unhash()}};
 const update=()=>{const f=my.f;START=place(f.from);const bad=f.from.trim()&&!START&&towns.length;$('from-msg').hidden=!bad;$('from-msg').textContent=bad?'Can’t find that place in England or Wales. Try the nearest town, or the first half of a postcode such as BS1.':'';
 $('sci-l').hidden=!SCI.includes(f.subject);const n=count();$('more-btn').textContent=n?`Filters (${n})`:'Filters';keep();limit=40;listTop=0;results=data?search():[];if(view==='list')render();else nav();pins();const b=JSON.stringify([START,f.within]);if(b!==boxed){boxed=b;frame()}};
-let wait;for(const i of IDS)$(i).addEventListener(i==='from'?'input':'change',e=>{my.f[i]=e.target.value;if(i==='from'){const c=place(e.target.value);if(c&&!START&&!my.f.within){my.f.within='20';$('within').value='20';if(my.sort==='new')my.sort='near'}}if(view!=='add'){view='list';sel=null;back='list'}clearTimeout(wait);wait=setTimeout(update,i==='from'?350:0)});
-for(const i of TICK)$(i).addEventListener('change',e=>{my.f[i]=e.target.checked;update()});
-$('reset').onclick=()=>{my.f={...F0,subject:my.f.subject,from:my.f.from,within:my.f.within};show();update()};
+let wait;for(const i of IDS)$(i).addEventListener(i==='from'?'input':'change',e=>{adopt();my.f[i]=e.target.value;if(i==='from'){const c=place(e.target.value);if(c&&!START&&!my.f.within){my.f.within='20';$('within').value='20';if(my.sort==='new')my.sort='near'}}if(view!=='add'){view='list';sel=null;back='list'}clearTimeout(wait);wait=setTimeout(update,i==='from'?350:0)});
+for(const i of TICK)$(i).addEventListener('change',e=>{adopt();my.f[i]=e.target.checked;update()});
+$('reset').onclick=()=>{adopt();my.f={...F0,subject:my.f.subject,from:my.f.from,within:my.f.within};show();update()};
 $('more-btn').onclick=()=>{const x=$('filters').hidden;$('filters').hidden=!x;$('more-btn').setAttribute('aria-expanded',String(x))};
 for(const b of document.querySelectorAll('nav [data-go]'))b.onclick=()=>go(b.dataset.go);
 $('panel').addEventListener('scroll',()=>{if(phone()&&view==='list'&&$('filters').hidden){const t=$('panel').scrollTop,a=$('app').classList;if(t>260)a.add('scrolled');else if(t<10)a.remove('scrolled')}},{passive:true});
@@ -261,8 +298,9 @@ const ro=new ResizeObserver(()=>m.resize());ro.observe($('mapwrap'))};
 const same=ids=>{$('app').dataset.v='list';view='list';back='list';sel=null;const a=ids.map(i=>[byId[i]||my.saved[i]?.job,i]).filter(x=>x[0]);nav();$('panel').replaceChildren(h('button',{class:'btn',onclick:()=>go('list')},'Back to all jobs'),h('h2',{},`${a.length} jobs here`),h('ul',{},a.map(([j,i])=>item(j,i))));$('panel').scrollTop=0};
 // ---------- start ----------
 const start=()=>{show();render();
-Promise.all([get('england.json'),get('outcodes.json')]).then(([e,o])=>{towns=e.towns;outs=o;$('towns').append(...[...new Set(towns.slice(0,1200).map(t=>t[0]))].map(n=>h('option',{value:n})));update();return boot(e)}).catch(e=>{console.error(e);$('load').textContent='The map couldn’t load. The job list still works.'});
-get('jobs.json').then(d=>{data=d;jobs=d.jobs;byId=Object.fromEntries(jobs.map(j=>[j.id,j]));const n=new Date();my.seen=jobs.reduce((a,j)=>j.posted>a?j.posted:a,my.seen||'');keep();update();pick()}).catch(e=>{console.error(e);failed=true;render()})};
+const base=Promise.all([get('england.json'),get('outcodes.json')]).then(([e,o])=>{towns=e.towns;outs=o;$('towns').append(...[...new Set(towns.slice(0,1200).map(t=>t[0]))].map(n=>h('option',{value:n})));update();return e});
+base.then(boot).catch(e=>{console.error(e);$('load').textContent='The map couldn’t load. The job list still works.'});
+get('jobs.json').then(d=>{data=d;jobs=d.jobs;byId=Object.fromEntries(jobs.map(j=>[j.id,j]));visit(d.checked);update();pick();return base.catch(()=>{}).then(openLink)}).catch(e=>{console.error(e);failed=true;render()})};
 start();
 }
 </script></body></html>
